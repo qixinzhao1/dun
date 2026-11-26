@@ -1,183 +1,167 @@
-# dun 盾
+# dun
 
-一条命令装好三种节点：Reality 偷自己、AnyTLS、套 Cloudflare 的 VLESS + WS；线路差的机器还可以加装 Hysteria2。装完输入 `dun` 就能管理。
+基于 [byJoey/dun](https://github.com/byJoey/dun) 的个人复刻与自用维护仓库（`qixinzhao1/dun`）。
 
-dun 是一个 Go 写的单文件程序。节点由官方 sing-box 跑，伪装站、订阅和证书续期由 dun 自己的后台服务负责。
+`dun` 是一个 Go 编写的单文件节点管理工具，底层由官方 `sing-box` 驱动，后台服务自带伪装站、本地订阅生成与证书自动续期。一条命令即可部署 **Reality（偷自己）**、**AnyTLS**、**Cloudflare VLESS + WS**，并可按需加装 **Hysteria2**。
+
+## 环境要求
+
+- 一台具备 `root` 权限的 Linux VPS（支持 `amd64` / `arm64`，需使用 `systemd` 或 `OpenRC`）
+- 一个已接入 Cloudflare 的域名
+- Cloudflare **Global API Key**（在 Cloudflare 控制台右上角头像 →「我的个人资料」→「API 令牌」→「Global API Key」中查看）
 
 ## 快速开始
 
-准备三样东西：
-
-- 一台 VPS，root 登录。带 systemd 的 Linux 都行，比如 Debian、Ubuntu、CentOS、Alma、Rocky，amd64 和 arm64 都支持
-- 一个已经接入 Cloudflare 的域名
-- Cloudflare 的 Global API Key。在 CF 后台点右上角头像，进「我的个人资料」→「API 令牌」，Global API Key 那一栏点「查看」
-
-登录 VPS，执行：
+在 VPS 上以 `root` 身份执行：
 
 ```bash
-bash <(curl -fsSL https://github.com/byJoey/dun/releases/latest/download/install.sh)
+bash <(curl -fsSL https://github.com/qixinzhao1/dun/releases/latest/download/install.sh)
 ```
 
-菜单里选 `4` 三个一起装。中间会问 CF 邮箱和 Key，让你选一个域名，其他问题一路回车用默认值就行。装完屏幕上会打出订阅地址，复制进客户端就能用。
+> 首次使用本仓库安装前，需先在 `qixinzhao1/dun` 推送一个 `v*` 标签（例如 `v1.0.0`）触发 GitHub Actions 发布 Release；也可以直接在本地编译后上传到 VPS 运行，见下方「自行编译与发布」。
 
-以后再管理，输入：
+进入交互菜单后选择 `4` 可一次安装 Reality、AnyTLS 和 CF WS。按提示输入 Cloudflare 邮箱、Global API Key 并选择域名，其余选项直接回车使用默认值即可。安装完成后终端会输出订阅链接与节点信息。
+
+后续管理直接运行：
 
 ```bash
 dun
 ```
 
-不想进菜单也可以直接敲命令：
+## 常用命令
+
+除交互菜单外，也支持命令行直接操作：
 
 ```bash
-dun install reality      # 只装一个，reality / anytls / ws / all / hy2
-dun links                # 再看一遍订阅和链接
-dun log                  # 看日志
-dun syncip               # 机器换了 IP 以后同步解析
-dun uninstall            # 全部卸载
+dun install <reality|anytls|ws|all|hy2>  # 安装指定协议或一次安装三协议
+dun remove  <reality|anytls|ws|hy2>      # 卸载指定协议（同步清理解析与 CF 规则）
+dun links                                # 查看订阅地址、节点链接和二维码
+dun mihomo                               # 输出 mihomo / Clash 配置
+dun cfip                                 # 立即刷新 Cloudflare 优选 IP
+dun restart | stop | start               # 管理服务运行状态
+dun log                                  # 查看运行日志
+dun update                               # 更新 sing-box 内核
+dun upgrade                              # 更新 dun 本体
+dun renew                                # 手动续期证书
+dun bbr                                  # 开启 BBR
+dun syncip                               # VPS 更换 IP 后同步 DNS 解析
+dun rehost                               # 更换节点域名并重新签发证书
+dun uninstall                            # 全部卸载并清理配置
 ```
 
-## 订阅
+## 订阅与分流
 
-装完会给两个订阅地址，三个协议的节点都在里面：
+安装完成后会本地生成两个订阅地址（不经过第三方订阅转换服务），包含所有已安装协议的节点：
 
-- `…/sub`：v2rayN、Shadowrocket、NekoBox 用
-- `…/clash`：Clash Verge、FlClash 这类 mihomo 客户端用，自带「自动选择」分组
+- `…/sub`：适用于 v2rayN、Shadowrocket、NekoBox 等客户端
+- `…/clash`：适用于 Clash Verge Rev、FlClash 等 mihomo 内核客户端，自带「自动选择」分组
 
-装了 CF WS 的话，订阅走 CF WS 的域名，VPS 的 IP 被墙了也能更新。订阅里除了原始的 CF WS 节点，还会带上一批优选地址：
+### Cloudflare 优选地址
 
-- wetest 的三网优选 IP，每 3 小时自动刷新
-- 内置优选域名，刷新时逐个解析，解析不到 Cloudflare 的自动剔除
-- 你自己加的地址，菜单「优选地址和订阅」里添加，格式是 `地址[:端口][#备注]`
+启用 CF WS 后，订阅默认走 CF WS 域名，即使 VPS 直连 IP 受限也能更新订阅。订阅中除原始节点外，还会自动附加：
 
-这些都在你自己的 VPS 上生成，不经过任何第三方订阅服务。订阅地址里带一段随机字符，泄露了就在菜单里重置。
+- wetest 三网优选 IP（每 3 小时自动刷新）
+- 内置优选域名（刷新时逐个校验，自动剔除失效记录）
+- 自定义优选地址（在菜单「优选地址和订阅」中添加，格式为 `地址[:端口][#备注]`）
 
-## 分流
+订阅链接带随机 token，如怀疑泄露可在菜单中一键重置。
 
-Clash 订阅自带分流规则，导入就能用：
+### 分流与防 DNS 泄露
 
-| 分组 | 默认 | 管哪些 |
-|---|---|---|
-| 广告拦截 | 拦截 | 常见广告和跟踪域名 |
+`/clash` 订阅内置分流规则（基于 MetaCubeX 的 geosite / geoip，从 jsDelivr 每日自动更新）：
+
+| 分组 | 默认策略 | 说明 |
+| --- | --- | --- |
+| 广告拦截 | 拦截 | 常见广告与跟踪域名 |
 | AI | 走代理 | ChatGPT、Claude、Gemini 等 |
-| Telegram / YouTube / 流媒体 / 谷歌 | 走代理 | 各自的域名和 IP |
-| 微软 / 苹果 | 直连 | 下载更新走国内更快 |
-| 国内网站和 IP | 直连 | |
-| 漏网之鱼 | 走代理 | 上面都没匹配到的 |
+| Telegram / YouTube / 流媒体 / 谷歌 | 走代理 | 对应服务域名与 IP |
+| 微软 / 苹果 | 直连 | 兼顾系统与软件更新速度 |
+| 国内网站和 IP | 直连 | 国内直连流量 |
+| 漏网之鱼 | 走代理 | 未命中以上规则的流量 |
 
-每个分组都能在客户端里单独切换节点或改成直连。规则库用的是 MetaCubeX 的 geosite 和 geoip，从 jsDelivr 下载，每天自动更新。
+订阅默认配置了国外 DoH 并让 DNS 查询跟随分流规则，国内 DNS 仅用于国内域名与直连流量，避免常见 DNS 泄露。使用 `/sub` 的客户端建议直接开启客户端自带的「绕过大陆」类分流。
 
-DNS 防泄露也配好了。常见的泄露是这样来的：一个国外域名不在规则列表里，客户端为了判断它是不是国内 IP，会先拿国内 DNS 解析一次，这时国内 DNS 就看到了你访问的域名。dun 的订阅默认用国外 DoH，并让 DNS 请求跟着分流规则走代理，国内 DNS 只用来解析国内域名和直连流量。用 DNS 泄露测试网站测，看不到国内的 DNS 服务器。
+服务端默认拦截 BT 下载流量以及通过节点访问内网地址的请求。
 
-v2rayN、Shadowrocket 用的 `/sub` 订阅装不下规则，用客户端自带的分流就行，比如 v2rayN 的「绕过大陆」。
+## 协议与抗探测设计
 
-服务端另外拦两样：BT 下载，VPS 商家看到了会封机；通过节点访问内网地址，免得别人借你的节点摸进机器本地的服务。
+- **Reality（偷自己）**：复用自有域名的真实证书与伪装站，Vision 流控 + Chrome 指纹，适合日常主力直连
+- **AnyTLS**：直连备用协议，每台机器独立随机生成填充方案（重置密码时同步更换），避免统一默认包长特征
+- **CF WS**：走 Cloudflare 中转保底，路径随机；回源端口仅响应 Cloudflare IP，直连探测无回应
+- **Hysteria2**：菜单第 `5` 项单独安装，走 UDP，适合高丢包或晚高峰拥堵线路；默认启用 gecko 混淆与随机端口跳跃，无密码探测不回应（需 mihomo 1.19.34+ 或 sing-box 1.14+，并记得在云厂商安全组放行 UDP）
+- **通配符证书**：签发 `*.<随机>.<你的域名>`，证书透明度日志不直接暴露实际节点域名；需要更换时执行 `dun rehost`
+- **伪装站**：直接访问节点域名返回随机生成的登录页，支持在菜单中切换样式或改为 HTTP 层反代其他站点（TLS 仍使用自有域名真证书）
 
-## 抗封锁做了什么
-
-- **Reality 偷自己**：用你自己域名的真证书和伪装站，Vision 流控，chrome 指纹
-- **证书不暴露节点域名**：证书签成 `*.<随机>.<你的域名>`，证书公开日志里只有通配符，扫描器拿不到真正的节点域名。觉得域名被盯上了，`dun rehost` 一键换
-- **AnyTLS**：填充方案每台机器随机生成，不用官方默认那套
-- **Hysteria2**：gecko 混淆，握手包切成随机大小；端口跳跃的范围和间隔每台机器随机；没有密码的探测一律不回应
-- **CF WS**：回源端口只回应 Cloudflare 的 IP，别人直连就是一个没开的端口；路径随机
-- **伪装站**：登录页每台机器随机生成，标题、文案、配色、页面结构、登录接口和报错都不一样
-- **客户端**：DNS 防泄露，分流规则
-
-## Hysteria2
-
-菜单第 5 项单独装，不在「三个一起装」里。走 UDP，丢包多、晚高峰拥堵的线路上明显比 TCP 协议快，适合线路不好的机器。
-
-默认就是最抗封锁的配置：gecko 混淆、端口跳跃，参数每台机器随机，不用自己选。客户端要求 mihomo 1.19.34、sing-box 1.14 以上，老版本不认 gecko。云厂商的安全组记得放行 UDP。
-
-## 伪装站
-
-别人直接打开你的节点域名，看到的是一个登录页。随便输账号密码，都会提示用户名或密码错误。每台机器的登录页长得都不一样，想换个样子，在「伪装站」里选「换一个登录页样式」。
-
-想换成别的网站，在菜单「伪装站」里选「反代一个网站」，填个网址就行。Reality 偷自己和 CF WS 的域名会一起换过去。CF WS 的回源端口只认 Cloudflare，直接连 IP 什么都看不到。反代只在 HTTP 这一层，TLS 握手用的还是你自己域名的真证书。
-
-## 菜单能做什么
+## 交互菜单一览
 
 | 序号 | 功能 |
-|---|---|
-| 1-4 | 单独装某个协议，或者三个一起装 |
-| 5 | 装 Hysteria2 |
-| 6 / 7 | 看订阅、链接和二维码，看 mihomo 配置 |
-| 8 | 优选地址：刷新、看列表、加自选、开关来源、重置订阅地址 |
-| 9 | 伪装站：登录页、反代网站、换登录页样式 |
-| 10 / 11 | 改端口，重置密码和 UUID |
-| 12 | 卸载单个协议，顺带删掉它的解析和 CF 规则 |
-| 13 | 重启、停止、看日志 |
-| 14 / 19 | 更新 sing-box，更新 dun |
-| 15 | 开 BBR |
-| 16 | IP 变了，同步解析 |
-| 17 | 更换节点域名，证书一起换 |
-| 18 | 换 CF 账号 |
+| --- | --- |
+| 1-4 | 单独安装 Reality / AnyTLS / CF WS，或三协议一起安装 |
+| 5 | 单独安装 Hysteria2 |
+| 6 / 7 | 查看订阅、节点链接、二维码，以及 mihomo 配置 |
+| 8 | 优选地址与订阅管理（刷新、查看、增删自选、开关来源、重置订阅地址） |
+| 9 | 伪装站设置（登录页、切换样式、反代网站） |
+| 10 / 11 | 修改端口、重置密码与 UUID |
+| 12 | 卸载单个协议并清理对应的解析与 CF 规则 |
+| 13 | 重启、停止、查看日志 |
+| 14 / 19 | 更新 sing-box、更新 dun |
+| 15 | 开启 BBR |
+| 16 | IP 变更后同步解析 |
+| 17 | 更换节点域名与证书 |
+| 18 | 更换 Cloudflare 账号 |
 | 20 | 全部卸载 |
 
 ## 常见问题
 
-**三个协议该用哪个？**
+**1. 协议怎么选？**
 
-优先用 Reality 偷自己，直连，速度最好。AnyTLS 也是直连，换个协议换个特征，当备用。CF WS 走 Cloudflare 中转，速度一般，但 VPS 的 IP 被墙了它照样能用，属于保底。直接导入订阅，三个都有，客户端里切换最省心。
+日常直连优先 Reality，AnyTLS 作为直连备用，CF WS 用于 IP 受限时的兜底；线路丢包严重时加装 Hysteria2。导入订阅后可直接在客户端切换。
 
-**为什么要 Global API Key，安全吗？**
+**2. Cloudflare Global API Key 的使用范围与安全性**
 
-用 Global Key 是因为小白只要复制一串字符，不用自己建令牌、勾权限。代价是这把 Key 权限很大，能管你整个 CF 账号。dun 把它存在 VPS 的 `/etc/dun/cf.json`，只有 root 能读，续期证书要用，所以会一直留着，卸载时一起删掉。VPS 要是被人拿下，Key 也就跟着泄露了。介意的话，单独注册一个 CF 账号放节点用的域名。
+Key 保存在 VPS 的 `/etc/dun/cf.json`（仅 root 可读），用于自动配置解析、规则及证书续期，执行 `dun uninstall` 时会一并删除。由于 Global API Key 权限覆盖整个 Cloudflare 账号，如果介意，建议使用独立 Cloudflare 账号托管节点域名。
 
-**会动我域名的哪些设置？**
+**3. 会修改 Cloudflare 域名的哪些配置？**
 
-只加这几样：
+仅添加：
+- 两条 DNS 解析（一条灰云给 Reality / AnyTLS / Hysteria2，一条橙云给 CF WS）
+- 针对 CF WS 子域名的一条 Origin Rule（指定回源端口）
+- 针对 CF WS 子域名的一条 Configuration Rule（单独将该子域名 SSL 设为 Flexible 并降低安全级别）
 
-- 两条解析。一条给 Reality、AnyTLS、Hysteria2 用，只解析不开代理；另一条给 CF WS 用，开橙云
-- CF WS 那个子域名一条回源规则，把 CF 回源的端口改成节点端口
-- CF WS 那个子域名一条配置规则，单独把 SSL 设成 Flexible，安全级别调低，免得订阅和连接被拦
+不会改动整个域名的全局 SSL 模式或已有规则；若目标子域名已有记录，覆盖前会询问并备份，卸载时还原。
 
-整个域名的 SSL 模式不改，你原来的规则也不碰。子域名要是已经有解析，dun 会先问你，覆盖前会备份，卸载时还原。
+**4. 443 端口已被占用怎么办？**
 
-**443 被占了怎么办？**
+安装时会提示更换其他端口。`dun` 的伪装站默认只监听 `127.0.0.1`，仅在 80 端口空闲时才用于跳转，不影响宿主机已有站点。
 
-Reality 和 AnyTLS 默认用 443，被占了会提示换个端口，填别的也能用。机器上原来的网站不受影响，dun 的伪装站只监听本机 127.0.0.1，80 端口空着才会用来做跳转。
+**5. 安装后连不上怎么排查？**
 
-**装完连不上？**
+1. 检查云厂商安全组 / 防火墙是否放行对应 TCP/UDP 端口（`dun` 只处理本机防火墙）
+2. CF WS 新建解析通常需要 1–2 分钟生效
+3. 确认客户端内核版本满足 AnyTLS / Hysteria2（gecko）要求
+4. 运行 `dun log` 查看详细报错，必要时在本仓库提交 Issue 记录排查信息
 
-按这个顺序查：
+**6. 证书续期、NAT 机器与 IP 变更**
 
-1. 云厂商后台的安全组有没有放行端口。甲骨文、谷歌云、AWS 都要在网页上单独放行，dun 只能处理机器里面的防火墙
-2. CF WS 刚装好，解析可能要一两分钟才生效
-3. 客户端是不是太老。AnyTLS 要新版客户端，见下一条
-4. 输入 `dun log` 看日志，有报错截图发到群里
+- **证书续期**：后台每 12 小时自动检查，剩余不足 30 天自动续期并生效，也可手动执行 `dun renew`
+- **NAT 机器**：检测到 NAT 环境时会提示填写外部映射端口；内外端口一致直接回车即可
+- **IP 变更**：执行 `dun syncip` 同步解析后，在客户端刷新订阅即可
 
-**AnyTLS 和官方默认有什么不一样？**
+## 自行编译与发布
 
-AnyTLS 靠填充打乱包长，但官方默认的填充方案人人都在用，包长分布本身就成了特征，比如认证包永远是同一个长度。dun 每台机器装的时候随机生成一份自己的方案，客户端连上以后由服务端下发，从第二条连接开始就按你的方案走。重置 AnyTLS 密码时方案也会一起换。
-
-**哪些客户端能用 AnyTLS？**
-
-sing-box 官方客户端、Clash Verge Rev、FlClash 这类 mihomo 内核的客户端，还有新版的 v2rayN、Shadowrocket。Reality 和 WS 基本所有客户端都支持。
-
-**CF WS 很慢？**
-
-导入订阅后，在客户端里给 CF WS 那一组测个速，挑最快的。也可以把你自己测出来的好 IP 加进「自选地址」，订阅马上就有。
-
-**NAT 小鸡能用吗？**
-
-能。dun 发现是 NAT 机器，会多问一句外网端口，填服务商给你映射的那个端口就行。甲骨文这种内外端口一样的，直接回车。
-
-**证书会过期吗？**
-
-不会。后台服务每 12 小时检查一次，剩不到 30 天就自动续，续完自动生效。想手动续就敲 `dun renew`。
-
-**机器换 IP 了怎么办？**
-
-输入 `dun syncip`，解析改成新 IP。订阅会自动跟着变，客户端更新一下订阅就行。
-
-**怎么卸载干净？**
-
-输入 `dun uninstall`。dun 加的解析、CF 规则、证书、sing-box 和它自己全删掉，BBR 设置会保留。
-
-## 自己编译
+本地交叉编译 Linux `amd64` 二进制：
 
 ```bash
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=dev" -o dun .
 ```
 
-打 `v*` 的 tag 推上去，GitHub Actions 会自动编译 amd64、arm64 两个版本并发布 Release。
+推送 `v*` 标签到本仓库后，GitHub Actions（`.github/workflows/release.yml`）会自动运行测试、编译 `amd64` / `arm64` 二进制、附带 `install.sh` 与 `sha256sums.txt` 并发布 Release：
+
+```bash
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+## 致谢
+
+原项目来自 [byJoey/dun](https://github.com/byJoey/dun)。
