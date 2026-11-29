@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-var reTag = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
+var reRelayTag = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
 
 // add-json 的输入：Relay 字段 + 可选的 cert_pem（落地服务器的证书，固定校验用）
 type relayIn struct {
@@ -56,7 +56,7 @@ func relayAdd(st *State, raw []byte) {
 	r := in.Relay
 	r.Tag = strings.ToLower(strings.TrimSpace(r.Tag))
 	switch {
-	case !reTag.MatchString(r.Tag):
+	case !reRelayTag.MatchString(r.Tag):
 		die("tag 只能用小写字母、数字和中划线")
 	case r.Type != "vless" && r.Type != "anytls":
 		die("type 只能是 vless 或 anytls")
