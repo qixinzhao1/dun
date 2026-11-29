@@ -60,31 +60,53 @@ func showLinks(st *State) {
 		qrs = append(qrs, base+"/sub")
 	}
 	base := nodeName()
-	if st.Reality != nil {
-		l := linkReality(st, base+"-Reality")
-		b.WriteString("【Reality 偷自己】直连，速度最好\n" + l + "\n\n")
-		qrs = append(qrs, l)
+	for _, ac := range accounts(st) {
+		tag := ""
+		if ac.suffix != "" {
+			tag = "（中转" + ac.suffix + "）"
+		}
+		if st.Reality != nil {
+			u := ac.uuid
+			if u == "" {
+				u = st.Reality.UUID
+			}
+			l := linkRealityU(st, base+ac.suffix+"-Reality", u)
+			b.WriteString("【Reality 偷自己】" + tag + "速度最好\n" + l + "\n\n")
+			qrs = append(qrs, l)
+		}
+		if st.AnyTLS != nil {
+			p := ac.pass
+			if p == "" {
+				p = st.AnyTLS.Password
+			}
+			l := linkAnyTLSU(st, base+ac.suffix+"-AnyTLS", p)
+			b.WriteString("【AnyTLS】" + tag + "客户端要支持 AnyTLS\n" + l + "\n\n")
+			qrs = append(qrs, l)
+		}
+		if st.Hy2 != nil {
+			p := ac.pass
+			if p == "" {
+				p = st.Hy2.Password
+			}
+			l := linkHy2U(st, base+ac.suffix+"-Hy2", p)
+			b.WriteString("【Hysteria2】" + tag + "UDP，线路差的机器用\n" + l + "\n\n")
+			qrs = append(qrs, l)
+		}
 	}
-	if st.AnyTLS != nil {
-		l := linkAnyTLS(st, base+"-AnyTLS")
-		b.WriteString("【AnyTLS】直连，客户端要支持 AnyTLS\n" + l + "\n\n")
-		qrs = append(qrs, l)
-	}
-	if st.WS != nil {
+	if st.WS != nil && (!st.DenyDirect || len(st.Relays) == 0) {
 		l := linkWS(st, CFAddr{Addr: st.WS.Host, Port: 443, Name: base + "-CF-WS"})
 		b.WriteString("【CF WS】走 Cloudflare，IP 被墙也能用\n" + l + "\n")
 		b.WriteString(fmt.Sprintf("订阅里另外带了 %d 个优选地址的 CF WS 节点\n\n", len(cfAddrs(st))))
 		qrs = append(qrs, l)
 	}
 	if st.Hy2 != nil {
-		l := linkHy2(st, base+"-Hy2")
-		b.WriteString("【Hysteria2】UDP，gecko 混淆 + 端口跳跃，线路差的机器用\n" + l + "\n")
 		if st.Hy2.HopStart > 0 {
-			b.WriteString(fmt.Sprintf("端口跳跃 %d-%d，订阅里已经带上\n", st.Hy2.HopStart, st.Hy2.HopEnd))
+			b.WriteString(fmt.Sprintf("Hysteria2 端口跳跃 %d-%d，订阅里已经带上\n", st.Hy2.HopStart, st.Hy2.HopEnd))
 		}
-		b.WriteString("要 mihomo 1.19.34、sing-box 1.14 以上的客户端，老版本不认 gecko\n")
+		if !st.Hy2.NoObfs {
+			b.WriteString("Hysteria2 要 mihomo 1.19.34、sing-box 1.14 以上的客户端，老版本不认 gecko\n")
+		}
 		b.WriteString("\n")
-		qrs = append(qrs, l)
 	}
 
 	writeFileAtomic(linksPath, []byte(b.String()), 0600)
@@ -506,6 +528,21 @@ func statusLine(st *State) {
 	if st.TLS != nil {
 		fmt.Printf("  节点域名: %s\n", st.TLS.Host)
 	}
+	if len(st.Relays) > 0 {
+		var ts []string
+		for _, r := range st.Relays {
+			ts = append(ts, r.Tag)
+		}
+		d := "允许直出"
+		if st.DenyDirect {
+			d = "拒绝直出"
+		}
+		fmt.Printf("  中转出口: %s（%s）\n", strings.Join(ts, "、"), d)
+	}
+	if trafficEnabled(st) {
+		ts := loadTraffic()
+		fmt.Printf("  月流量: %.2f / %d GB（%s）\n", float64(usedBytes(st.Traffic, ts))/gbBytes, st.Traffic.LimitGB, map[bool]string{false: "正常", true: "已超限停服"}[ts.Tripped])
+	}
 	if st.Reality != nil || st.WS != nil {
 		d := "伪装登录页"
 		if st.Disguise.Mode == "proxy" {
@@ -542,6 +579,8 @@ func menu(st *State) {
  18. 更换 CF 账号
  19. 更新 dun
  20. 全部卸载
+ 21. 中转出口 / Hysteria2 带宽与混淆
+ 22. 每月流量限额
   0. 退出
 `)
 		switch ask("请选择", "") {
@@ -593,6 +632,10 @@ func menu(st *State) {
 			updateSelf()
 		case "20":
 			uninstallAll(st)
+		case "21":
+			relayMenu(st)
+		case "22":
+			trafficMenu(st)
 		case "0", "q":
 			return
 		default:
@@ -605,7 +648,7 @@ func menu(st *State) {
 func activeSvcs() []string {
 	st := loadState()
 	var ss []string
-	if _, n := sbConfig(st); n > 0 {
+	if _, n := sbConfig(st); n > 0 && !trafficTripped(st) {
 		ss = append(ss, svcBox)
 	}
 	if st.installed() {

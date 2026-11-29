@@ -209,6 +209,7 @@ func serve() {
 		go wetestLoop()
 	}
 	go renewLoop()
+	go trafficLoop()
 	log.Printf("dun %s 已启动", version)
 	if st.Reality == nil && st.WS == nil {
 		select {}
@@ -242,7 +243,7 @@ func renewLoop() {
 				log.Printf("证书续期失败，过几个小时再试: %v", err)
 			} else {
 				log.Printf("证书已续期")
-				if st.AnyTLS != nil || st.Hy2 != nil {
+				if (st.AnyTLS != nil || st.Hy2 != nil) && !trafficTripped(st) {
 					svcDo("restart", svcBox)
 				}
 			}

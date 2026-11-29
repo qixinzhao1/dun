@@ -24,6 +24,9 @@ const (
 	svcWeb      = "dun"
 	rulePrefix  = "dun ws "
 	repo        = "qixinzhao1/dun"
+
+	relayCertDir = baseDir + "/relay-certs"
+	trafficPath  = baseDir + "/traffic.json"
 )
 
 type DNSRecord struct {
@@ -78,6 +81,43 @@ type Hy2 struct {
 	HopStart int    `json:"hop_start,omitempty"`
 	HopEnd   int    `json:"hop_end,omitempty"`
 	HopSec   int    `json:"hop_sec"`
+
+	// 以下为 v1.1 新增，全部零值兼容旧版本
+	NoObfs         bool `json:"no_obfs,omitempty"`          // true = 不启用 gecko 混淆
+	UpMbps         int  `json:"up_mbps,omitempty"`          // 服务端 Brutal 上行
+	DownMbps       int  `json:"down_mbps,omitempty"`        // 服务端 Brutal 下行
+	IgnoreClientBW bool `json:"ignore_client_bw,omitempty"` // 忽略客户端上报的带宽
+	ClientUpMbps   int  `json:"client_up_mbps,omitempty"`   // 订阅里客户端 up
+	ClientDownMbps int  `json:"client_down_mbps,omitempty"` // 订阅里客户端 down
+}
+
+// 中转出口：本机入站按账号分流到这个落地服务器
+type Relay struct {
+	Tag        string `json:"tag"`
+	Label      string `json:"label,omitempty"`
+	Type       string `json:"type"` // vless（Reality）或 anytls
+	Server     string `json:"server"`
+	Port       int    `json:"port"`
+	UUID       string `json:"uuid,omitempty"`
+	Flow       string `json:"flow,omitempty"`
+	Password   string `json:"password,omitempty"`
+	SNI        string `json:"sni"`
+	PublicKey  string `json:"public_key,omitempty"`
+	ShortID    string `json:"short_id,omitempty"`
+	FP         string `json:"fp,omitempty"`
+	CertPath   string `json:"cert_path,omitempty"`
+	Insecure   bool   `json:"insecure,omitempty"`
+	InUUID     string `json:"in_uuid"`     // 客户端连本机用的 UUID
+	InPassword string `json:"in_password"` // 客户端连本机用的密码
+}
+
+// 每月流量限额
+type TrafficQuota struct {
+	Enabled  bool   `json:"enabled"`
+	LimitGB  int64  `json:"limit_gb"`
+	Mode     string `json:"mode"`      // tx 或 both
+	ResetDay int    `json:"reset_day"` // 每月几号重置（UTC 00:00）
+	Iface    string `json:"iface"`
 }
 
 type WS struct {
@@ -118,6 +158,10 @@ type State struct {
 	Disguise Disguise `json:"disguise"`
 	Token    string   `json:"token,omitempty"`
 	CFIP     CFIPOpt  `json:"cfip"`
+
+	Relays     []Relay       `json:"relays,omitempty"`
+	DenyDirect bool          `json:"deny_direct,omitempty"`
+	Traffic    *TrafficQuota `json:"traffic,omitempty"`
 }
 
 func loadState() *State {

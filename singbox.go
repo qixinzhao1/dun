@@ -100,13 +100,69 @@ func sbInstall(ver string) {
 	ok("sing-box %s", sbVersion())
 }
 
+// 本机入站的用户：直出模式有默认用户 dun；中转账号各一个，按 name 路由
+func vlessUsers(st *State, base string, flow bool) []any {
+	var us []any
+	if !st.DenyDirect || len(st.Relays) == 0 {
+		u := map[string]any{"name": "dun", "uuid": base}
+		if flow {
+			u["flow"] = "xtls-rprx-vision"
+		}
+		us = append(us, u)
+	}
+	for _, rl := range st.Relays {
+		u := map[string]any{"name": "relay-" + rl.Tag, "uuid": rl.InUUID}
+		if flow {
+			u["flow"] = "xtls-rprx-vision"
+		}
+		us = append(us, u)
+	}
+	return us
+}
+
+func passUsers(st *State, base string) []any {
+	var us []any
+	if !st.DenyDirect || len(st.Relays) == 0 {
+		us = append(us, map[string]any{"name": "dun", "password": base})
+	}
+	for _, rl := range st.Relays {
+		us = append(us, map[string]any{"name": "relay-" + rl.Tag, "password": rl.InPassword})
+	}
+	return us
+}
+
+func relayOutbound(rl Relay) map[string]any {
+	tag := "relay-" + rl.Tag
+	if rl.Type == "anytls" {
+		tls := map[string]any{"enabled": true, "server_name": rl.SNI}
+		if rl.CertPath != "" {
+			tls["certificate_path"] = rl.CertPath
+		} else if rl.Insecure {
+			tls["insecure"] = true
+		}
+		return map[string]any{"type": "anytls", "tag": tag, "server": rl.Server, "server_port": rl.Port,
+			"password": rl.Password, "tls": tls}
+	}
+	flow, fp := rl.Flow, rl.FP
+	if flow == "" {
+		flow = "xtls-rprx-vision"
+	}
+	if fp == "" {
+		fp = "chrome"
+	}
+	return map[string]any{"type": "vless", "tag": tag, "server": rl.Server, "server_port": rl.Port,
+		"uuid": rl.UUID, "flow": flow,
+		"tls": map[string]any{"enabled": true, "server_name": rl.SNI,
+			"utls":    map[string]any{"enabled": true, "fingerprint": fp},
+			"reality": map[string]any{"enabled": true, "public_key": rl.PublicKey, "short_id": rl.ShortID}}}
+}
+
 func sbConfig(st *State) (map[string]any, int) {
 	var inb []any
-	user := "dun"
 	if r := st.Reality; r != nil {
 		inb = append(inb, map[string]any{
 			"type": "vless", "tag": "reality", "listen": listenAll(), "listen_port": r.Port,
-			"users": []any{map[string]any{"name": user, "uuid": r.UUID, "flow": "xtls-rprx-vision"}},
+			"users": vlessUsers(st, r.UUID, true),
 			"tls": map[string]any{"enabled": true, "server_name": st.TLS.Host,
 				"reality": map[string]any{"enabled": true,
 					"handshake":   map[string]any{"server": "127.0.0.1", "server_port": r.Fallback},
@@ -116,7 +172,7 @@ func sbConfig(st *State) (map[string]any, int) {
 	if a := st.AnyTLS; a != nil {
 		in := map[string]any{
 			"type": "anytls", "tag": "anytls", "listen": listenAll(), "listen_port": a.Port,
-			"users": []any{map[string]any{"name": user, "password": a.Password}},
+			"users": passUsers(st, a.Password),
 			"tls": map[string]any{"enabled": true, "server_name": st.TLS.Host, "alpn": []string{"h2", "http/1.1"},
 				"certificate_path": certFile, "key_path": keyFile},
 		}
@@ -128,34 +184,61 @@ func sbConfig(st *State) (map[string]any, int) {
 	if h := st.Hy2; h != nil {
 		in := map[string]any{
 			"type": "hysteria2", "tag": "hy2", "listen": listenAll(), "listen_port": h.Port,
-			"users": []any{map[string]any{"name": user, "password": h.Password}},
+			"users": passUsers(st, h.Password),
 			"tls": map[string]any{"enabled": true, "server_name": st.TLS.Host, "alpn": []string{"h3"},
 				"certificate_path": certFile, "key_path": keyFile},
 		}
-		in["obfs"] = map[string]any{"type": "gecko", "password": h.Obfs,
-			"min_packet_size": h.MinPkt, "max_packet_size": h.MaxPkt}
+		if h.UpMbps > 0 {
+			in["up_mbps"] = h.UpMbps
+		}
+		if h.DownMbps > 0 {
+			in["down_mbps"] = h.DownMbps
+		}
+		if h.UpMbps > 0 || h.DownMbps > 0 {
+			in["ignore_client_bandwidth"] = h.IgnoreClientBW
+		}
+		if !h.NoObfs && h.Obfs != "" {
+			in["obfs"] = map[string]any{"type": "gecko", "password": h.Obfs,
+				"min_packet_size": h.MinPkt, "max_packet_size": h.MaxPkt}
+		}
 		inb = append(inb, in)
 	}
 	if w := st.WS; w != nil {
 		inb = append(inb, map[string]any{
 			"type": "vless", "tag": "ws", "listen": "127.0.0.1", "listen_port": w.Inner,
-			"users":     []any{map[string]any{"name": user, "uuid": w.UUID}},
+			"users":     vlessUsers(st, w.UUID, false),
 			"transport": map[string]any{"type": "ws", "path": w.Path},
 		})
+	}
+	outs := []any{}
+	if !st.DenyDirect || len(st.Relays) == 0 {
+		outs = append(outs, map[string]any{"type": "direct", "tag": "direct"})
+	}
+	for _, rl := range st.Relays {
+		outs = append(outs, relayOutbound(rl))
+	}
+	// 服务端只拦两样：BT（商家看到会封机）和访问内网地址
+	rules := []any{
+		map[string]any{"action": "sniff"},
+		map[string]any{"protocol": "bittorrent", "action": "reject"},
+		map[string]any{"ip_is_private": true, "action": "reject"},
+	}
+	for _, rl := range st.Relays {
+		rules = append(rules, map[string]any{"auth_user": []string{"relay-" + rl.Tag}, "action": "route", "outbound": "relay-" + rl.Tag})
+	}
+	route := map[string]any{"rules": rules}
+	if st.DenyDirect {
+		// 拒绝直出：没匹配到中转账号的一律拒绝
+		rules = append(rules, map[string]any{"action": "reject"})
+		route["rules"] = rules
 	}
 	return map[string]any{
 		"log":       map[string]any{"level": "warn", "timestamp": true},
 		"inbounds":  inb,
-		"outbounds": []any{map[string]any{"type": "direct", "tag": "direct"}},
-		// 服务端只拦两样：BT（商家看到会封机）和访问内网地址
-		"route": map[string]any{"rules": []any{
-			map[string]any{"action": "sniff"},
-			map[string]any{"protocol": "bittorrent", "action": "reject"},
-			map[string]any{"ip_is_private": true, "action": "reject"},
-		}},
+		"outbounds": outs,
+		"route":     route,
 	}, len(inb)
 }
-
 // 先 check 再替换，检查不过旧配置不动
 func applyAll(st *State) {
 	st.save()
@@ -172,8 +255,12 @@ func applyAll(st *State) {
 			die("sing-box 配置检查不通过，旧配置没动:\n%s", out)
 		}
 		os.Rename(tmp, sbConf)
-		svcEnable(svcBox)
-		svcDo("restart", svcBox)
+		if trafficTripped(st) {
+			warn("本月流量已用完，节点服务保持停止；下个周期会自动恢复")
+		} else {
+			svcEnable(svcBox)
+			svcDo("restart", svcBox)
+		}
 	}
 	hopApply(st)
 	if st.installed() {
@@ -184,6 +271,9 @@ func applyAll(st *State) {
 	}
 	if !st.installed() {
 		info("没有协议了，服务已停")
+		return
+	}
+	if trafficTripped(st) {
 		return
 	}
 	// 等端口起来再报成功

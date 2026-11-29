@@ -258,27 +258,35 @@ func hostPort(a string, p int) string {
 
 func frag(s string) string { return url.PathEscape(s) }
 
-func linkReality(st *State, name string) string {
+func linkReality(st *State, name string) string { return linkRealityU(st, name, st.Reality.UUID) }
+
+func linkRealityU(st *State, name, uuid string) string {
 	r := st.Reality
 	return fmt.Sprintf("vless://%s@%s?encryption=none&flow=xtls-rprx-vision&security=reality&sni=%s&fp=chrome&pbk=%s&sid=%s&type=tcp#%s",
-		r.UUID, hostPort(strings.Trim(st.srvAddr(), "[]"), r.PubPort), st.TLS.Host, r.PublicKey, r.ShortID, frag(name))
+		uuid, hostPort(strings.Trim(st.srvAddr(), "[]"), r.PubPort), st.TLS.Host, r.PublicKey, r.ShortID, frag(name))
 }
 
-func linkAnyTLS(st *State, name string) string {
+func linkAnyTLS(st *State, name string) string { return linkAnyTLSU(st, name, st.AnyTLS.Password) }
+
+func linkAnyTLSU(st *State, name, pass string) string {
 	a := st.AnyTLS
-	return fmt.Sprintf("anytls://%s@%s/?sni=%s#%s", a.Password, hostPort(st.TLS.Host, a.PubPort), st.TLS.Host, frag(name))
+	return fmt.Sprintf("anytls://%s@%s/?sni=%s#%s", pass, hostPort(st.TLS.Host, a.PubPort), st.TLS.Host, frag(name))
 }
 
-func linkHy2(st *State, name string) string {
+func linkHy2(st *State, name string) string { return linkHy2U(st, name, st.Hy2.Password) }
+
+func linkHy2U(st *State, name, pass string) string {
 	h := st.Hy2
 	v := url.Values{}
 	v.Set("sni", st.TLS.Host)
-	v.Set("obfs", "gecko")
-	v.Set("obfs-password", h.Obfs)
+	if !h.NoObfs && h.Obfs != "" {
+		v.Set("obfs", "gecko")
+		v.Set("obfs-password", h.Obfs)
+	}
 	if h.HopStart > 0 {
 		v.Set("mport", fmt.Sprintf("%d-%d", h.HopStart, h.HopEnd))
 	}
-	return fmt.Sprintf("hysteria2://%s@%s/?%s#%s", h.Password, hostPort(st.TLS.Host, h.PubPort), v.Encode(), frag(name))
+	return fmt.Sprintf("hysteria2://%s@%s/?%s#%s", pass, hostPort(st.TLS.Host, h.PubPort), v.Encode(), frag(name))
 }
 
 func linkWS(st *State, a CFAddr) string {
@@ -293,13 +301,63 @@ type node struct {
 
 func q(s string) string { return strconv.Quote(s) }
 
+// 一个“账号”：直连用默认凭据，中转各用自己的入站凭据
+type acct struct{ suffix, uuid, pass string }
+
+func accounts(st *State) []acct {
+	var as []acct
+	if !st.DenyDirect {
+		as = append(as, acct{}) // 直连账号：凭据留空，生成节点时回退到默认值
+	}
+	for _, rl := range st.Relays {
+		lb := rl.Label
+		if lb == "" {
+			lb = rl.Tag
+		}
+		as = append(as, acct{"-" + lb, rl.InUUID, rl.InPassword})
+	}
+	return as
+}
+
+func hy2Clash(st *State, name string, pass string) string {
+	h := st.Hy2
+	extra := ""
+	if h.HopStart > 0 {
+		extra += fmt.Sprintf("    ports: %d-%d\n    hop-interval: %d\n", h.HopStart, h.HopEnd, h.HopSec)
+	}
+	if h.ClientUpMbps > 0 {
+		extra += fmt.Sprintf("    up: \"%d Mbps\"\n", h.ClientUpMbps)
+	}
+	if h.ClientDownMbps > 0 {
+		extra += fmt.Sprintf("    down: \"%d Mbps\"\n", h.ClientDownMbps)
+	}
+	if !h.NoObfs && h.Obfs != "" {
+		extra += fmt.Sprintf("    obfs: gecko\n    obfs-password: %s\n    obfs-min-packet-size: %d\n    obfs-max-packet-size: %d\n",
+			q(h.Obfs), h.CMinPkt, h.CMaxPkt)
+	}
+	return fmt.Sprintf(`  - name: %s
+    type: hysteria2
+    server: %s
+    port: %d
+%s    password: %s
+    sni: %s
+    alpn: [h3]
+    skip-cert-verify: false
+`, q(name), st.TLS.Host, h.PubPort, extra, q(pass), st.TLS.Host)
+}
+
 func buildNodes(st *State) []node {
 	var ns []node
 	base := nodeName()
-	if st.Reality != nil {
-		n := base + "-Reality"
-		r := st.Reality
-		ns = append(ns, node{n, linkReality(st, n), fmt.Sprintf(`  - name: %s
+	for _, ac := range accounts(st) {
+		if st.Reality != nil {
+			n := base + ac.suffix + "-Reality"
+			r := st.Reality
+			uuid := ac.uuid
+			if uuid == "" {
+				uuid = r.UUID
+			}
+			ns = append(ns, node{n, linkRealityU(st, n, uuid), fmt.Sprintf(`  - name: %s
     type: vless
     server: %s
     port: %d
@@ -313,12 +371,16 @@ func buildNodes(st *State) []node {
     reality-opts:
       public-key: %s
       short-id: %s
-`, q(n), strings.Trim(st.srvAddr(), "[]"), r.PubPort, r.UUID, st.TLS.Host, r.PublicKey, q(r.ShortID))})
-	}
-	if st.AnyTLS != nil {
-		n := base + "-AnyTLS"
-		a := st.AnyTLS
-		ns = append(ns, node{n, linkAnyTLS(st, n), fmt.Sprintf(`  - name: %s
+`, q(n), strings.Trim(st.srvAddr(), "[]"), r.PubPort, uuid, st.TLS.Host, r.PublicKey, q(r.ShortID))})
+		}
+		if st.AnyTLS != nil {
+			n := base + ac.suffix + "-AnyTLS"
+			a := st.AnyTLS
+			pass := ac.pass
+			if pass == "" {
+				pass = a.Password
+			}
+			ns = append(ns, node{n, linkAnyTLSU(st, n, pass), fmt.Sprintf(`  - name: %s
     type: anytls
     server: %s
     port: %d
@@ -326,26 +388,18 @@ func buildNodes(st *State) []node {
     sni: %s
     client-fingerprint: chrome
     udp: true
-`, q(n), st.TLS.Host, a.PubPort, q(a.Password), st.TLS.Host)})
-	}
-	if h := st.Hy2; h != nil {
-		n := base + "-Hy2"
-		extra := ""
-		if h.HopStart > 0 {
-			extra += fmt.Sprintf("    ports: %d-%d\n    hop-interval: %d\n", h.HopStart, h.HopEnd, h.HopSec)
+`, q(n), st.TLS.Host, a.PubPort, q(pass), st.TLS.Host)})
 		}
-		extra += fmt.Sprintf("    obfs: gecko\n    obfs-password: %s\n    obfs-min-packet-size: %d\n    obfs-max-packet-size: %d\n",
-			q(h.Obfs), h.CMinPkt, h.CMaxPkt)
-		ns = append(ns, node{n, linkHy2(st, n), fmt.Sprintf(`  - name: %s
-    type: hysteria2
-    server: %s
-    port: %d
-%s    password: %s
-    sni: %s
-    alpn: [h3]
-`, q(n), st.TLS.Host, h.PubPort, extra, q(h.Password), st.TLS.Host)})
+		if st.Hy2 != nil {
+			n := base + ac.suffix + "-Hy2"
+			pass := ac.pass
+			if pass == "" {
+				pass = st.Hy2.Password
+			}
+			ns = append(ns, node{n, linkHy2U(st, n, pass), hy2Clash(st, n, pass)})
+		}
 	}
-	if st.WS != nil {
+	if st.WS != nil && (!st.DenyDirect || len(st.Relays) == 0) {
 		w := st.WS
 		addrs := append([]CFAddr{{Addr: w.Host, Port: 443, Name: base + "-CF-WS"}}, cfAddrs(st)...)
 		seen := map[string]int{}

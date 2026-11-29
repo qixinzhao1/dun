@@ -46,6 +46,9 @@ dun renew                                # 手动续期证书
 dun bbr                                  # 开启 BBR
 dun syncip                               # VPS 更换 IP 后同步 DNS 解析
 dun rehost                               # 更换节点域名并重新签发证书
+dun relay [list|add-json|remove|deny-direct]  # 管理中转出口与拒绝直出
+dun hy2-opts [--up N --down N --obfs on|off]  # 调整 Hysteria2 带宽与混淆
+dun traffic [status|set|reset|off]       # 管理每月出站/双向流量限额
 dun uninstall                            # 全部卸载并清理配置
 ```
 
@@ -110,6 +113,8 @@ dun uninstall                            # 全部卸载并清理配置
 | 17 | 更换节点域名与证书 |
 | 18 | 更换 Cloudflare 账号 |
 | 20 | 全部卸载 |
+| 21 | 中转出口与 Hysteria2 带宽/混淆设置 |
+| 22 | 每月流量限额管理 |
 
 ## 常见问题
 

@@ -29,6 +29,9 @@ func usage() {
   dun bbr                      开启 BBR
   dun syncip                   IP 变了以后同步解析
   dun rehost                   更换节点域名（证书一起换）
+  dun relay [list|add-json <文件|->|remove <tag>|deny-direct <on|off>]   中转出口
+  dun hy2-opts [--up N] [--down N] [--client-up N] [--client-down N] [--ignore-client-bw on|off] [--obfs on|off]
+  dun traffic [status|set <GB> [tx|both] [重置日] [网卡]|reset|off]   每月流量限额
   dun uninstall                全部卸载
 `, version)
 }
@@ -203,7 +206,7 @@ func main() {
 		if err := issueCert(st, cfLogin()); err != nil {
 			die("续期失败：%v", err)
 		}
-		if st.AnyTLS != nil {
+		if (st.AnyTLS != nil || st.Hy2 != nil) && !trafficTripped(st) {
 			svcDo("restart", svcBox)
 		}
 		exp, _ := certExpiry()
@@ -214,6 +217,12 @@ func main() {
 		syncIP(st)
 	case "rehost":
 		changeNodeHost(st)
+	case "relay":
+		relayCmd(st, args[1:])
+	case "hy2-opts":
+		hy2OptsCmd(st, args[1:])
+	case "traffic":
+		trafficCmd(st, args[1:])
 	case "uninstall":
 		uninstallAll(st)
 	default:

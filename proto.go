@@ -458,6 +458,9 @@ func newHy2(port, pub int) *Hy2 {
 	h.MinPkt = r(300, h.MaxPkt-250)
 	h.CMaxPkt = r(1000, 1250)
 	h.CMinPkt = r(300, h.CMaxPkt-250)
+	// Brutal：服务端 300/300，订阅里客户端 up 50 / down 300
+	h.UpMbps, h.DownMbps, h.IgnoreClientBW = 300, 300, false
+	h.ClientUpMbps, h.ClientDownMbps = 50, 300
 	return h
 }
 
