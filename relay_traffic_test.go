@@ -165,10 +165,10 @@ func TestCycleKey(t *testing.T) {
 		}
 	}
 	if n := nextReset(d(2026, 11, 29), 29); n.Format("2006-01-02") != "2026-12-29" {
-		t.Errorf("nextReset = %s", n)
+		t.Errorf("nextReset = %v", n)
 	}
 	if n := nextReset(d(2027, 1, 30), 29); n.Format("2006-01-02") != "2027-02-28" {
-		t.Errorf("nextReset = %s", n)
+		t.Errorf("nextReset = %v", n)
 	}
 }
 
